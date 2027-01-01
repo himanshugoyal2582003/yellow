@@ -56,6 +56,33 @@ export default function RushHourPage() {
   const [slotError, setSlotError] = useState<{ message: string; suggestedSlot?: SlotView } | null>(null)
   const [kitchenData, setKitchenData] = useState<{ orders: Order[]; cookNext: { item: string; quantity: number }[] }>({ orders: [], cookNext: [] })
   const [insights, setInsights] = useState<Insights | null>(null)
+  const [chatOpen, setChatOpen] = useState(false)
+  const [chatInput, setChatInput] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
+  const [chatMessages, setChatMessages] = useState<{ role: 'user' | 'ai'; text: string }[]>([
+    { role: 'ai', text: 'Hi! Ask me about quiet pickup slots, today’s combo, or cook-ahead tips.' }
+  ])
+
+  async function sendChat(preset?: string) {
+    const msg = (preset || chatInput).trim()
+    if (!msg) return
+    setChatInput('')
+    setChatMessages(prev => [...prev, { role: 'user', text: msg }])
+    setChatLoading(true)
+    try {
+      const res = await fetch(`${API}/api/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg })
+      })
+      const data = await res.json()
+      setChatMessages(prev => [...prev, { role: 'ai', text: data.reply || data.error || 'No response.' }])
+    } catch {
+      setChatMessages(prev => [...prev, { role: 'ai', text: 'Backend unreachable. Connect your Render API URL.' }])
+    } finally {
+      setChatLoading(false)
+    }
+  }
 
   async function refreshAll() {
     const [mRes, sRes, kRes, iRes] = await Promise.all([
@@ -345,6 +372,40 @@ export default function RushHourPage() {
               ))}
             </div>
           </section>
+        </div>
+      )}
+
+      <button
+        onClick={() => setChatOpen(!chatOpen)}
+        style={{
+          position: 'fixed', right: 22, bottom: 22, zIndex: 50, border: 'none', borderRadius: 999,
+          padding: '12px 18px', background: 'var(--amber-bright)', color: '#1c1917', fontWeight: 800,
+          cursor: 'pointer', boxShadow: '0 8px 24px rgba(217,119,6,0.35)'
+        }}
+      >
+        {chatOpen ? '✕ Close' : '✨ Ask Gemini'}
+      </button>
+      {chatOpen && (
+        <div className="card" style={{ position: 'fixed', right: 22, bottom: 76, width: 340, maxWidth: 'calc(100vw - 44px)', zIndex: 50, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <strong style={{ fontSize: 14, borderBottom: '1px solid var(--border)', paddingBottom: 8 }}>✨ Gemini Rush Hour Assistant</strong>
+          <div style={{ maxHeight: 240, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {chatMessages.map((m, i) => (
+              <div key={i} style={{
+                padding: '8px 11px', borderRadius: 10, fontSize: 13, whiteSpace: 'pre-wrap',
+                alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                background: m.role === 'user' ? 'var(--amber-bright)' : '#f5f5f4'
+              }}>{m.text}</div>
+            ))}
+            {chatLoading && <div style={{ padding: '8px 11px', borderRadius: 10, fontSize: 13, background: '#f5f5f4', alignSelf: 'flex-start' }}>Thinking...</div>}
+          </div>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => sendChat('Which lunch slot is quietest?')}>Quietest slot?</button>
+            <button type="button" className="btn btn-ghost" style={{ fontSize: 11, padding: '4px 8px' }} onClick={() => sendChat('What should the kitchen cook ahead?')}>Cook ahead?</button>
+          </div>
+          <form onSubmit={e => { e.preventDefault(); sendChat(); }} style={{ display: 'flex', gap: 6 }}>
+            <input value={chatInput} onChange={e => setChatInput(e.target.value)} placeholder="Ask Gemini..." style={{ flex: 1, padding: '8px 10px', border: '1px solid #d6d3d1', borderRadius: 9, fontSize: 13 }} />
+            <button className="btn btn-dark" type="submit" disabled={chatLoading}>Send</button>
+          </form>
         </div>
       )}
     </div>

@@ -363,6 +363,45 @@ async fn get_insights(State(state): State<AppState>) -> impl IntoResponse {
     .into_response()
 }
 
+#[derive(serde::Deserialize)]
+struct ChatRequest {
+    message: String,
+}
+
+async fn chat_gemini(Json(req): Json<ChatRequest>) -> impl IntoResponse {
+    if req.message.trim().is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "message is required" }))).into_response();
+    }
+    let api_key = match env::var("GEMINI_API_KEY") {
+        Ok(k) if !k.trim().is_empty() => k,
+        _ => return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "GEMINI_API_KEY not configured" }))).into_response(),
+    };
+    let url = format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={}",
+        api_key
+    );
+    let payload = json!({
+        "system_instruction": {
+            "parts": [{ "text": "You are the YELLOW Rush Hour Canteen AI Assistant. Help students pick quiet 15-minute lunch pickup slots, suggest combos (like Crispy Samosa + Iced Cold Coffee), and help kitchen staff plan cook-ahead quantities." }]
+        },
+        "contents": [{ "role": "user", "parts": [{ "text": req.message }] }]
+    });
+    match reqwest::Client::new().post(&url).json(&payload).send().await {
+        Ok(resp) => {
+            let val: serde_json::Value = resp.json().await.unwrap_or_else(|_| json!({}));
+            if let Some(err_msg) = val.get("error").and_then(|e| e.get("message")).and_then(|m| m.as_str()) {
+                return (StatusCode::BAD_GATEWAY, Json(json!({ "error": err_msg }))).into_response();
+            }
+            let reply = val["candidates"][0]["content"]["parts"][0]["text"]
+                .as_str()
+                .unwrap_or("Sorry, I could not generate a response.")
+                .to_string();
+            Json(json!({ "reply": reply })).into_response()
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e.to_string() }))).into_response(),
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let _ = dotenvy::dotenv();
@@ -397,6 +436,7 @@ async fn main() {
         .route("/api/orders/kitchen", get(get_kitchen_orders))
         .route("/api/orders/:id/status", patch(update_order_status))
         .route("/api/insights", get(get_insights))
+        .route("/api/chat", post(chat_gemini))
         .layer(cors)
         .with_state(state);
 
